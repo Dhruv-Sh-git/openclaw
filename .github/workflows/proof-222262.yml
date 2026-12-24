@@ -1,0 +1,72 @@
+name: Proof 222262
+on:
+  push:
+    branches: [proof/222262]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        stage: [before, after]
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Use main's product sources for the before run
+        if: matrix.stage == 'before'
+        run: |
+          git fetch --depth=1 origin 30badebb9f72da99f7fb7d9ba023273ddf3567c6
+          git checkout FETCH_HEAD -- src ui packages
+          git checkout HEAD -- ui/src/e2e/approval-return-proof.real-gateway.e2e.test.ts
+          git diff --stat HEAD
+      - uses: ./.github/actions/setup-node-env
+        with: { install-bun: "false" }
+      - run: pnpm build:ci-artifacts
+        env: { NODE_OPTIONS: --max-old-space-size=8192 }
+      - uses: ./.github/actions/setup-playwright-chromium
+        with: { cache-mode: "off" }
+      - name: Conversations, ancestor, sessionless, layout
+        if: always()
+        run: node scripts/run-vitest.mjs run --config test/vitest/vitest.ui-e2e.config.ts --configLoader runner ui/src/e2e/approval-return-proof.real-gateway.e2e.test.ts
+        env: { PROOF_STAGE: "${{ matrix.stage }}", PROOF_SCOPE: per-sender }
+      - name: Global conversation
+        if: always()
+        run: node scripts/run-vitest.mjs run --config test/vitest/vitest.ui-e2e.config.ts --configLoader runner ui/src/e2e/approval-return-proof.real-gateway.e2e.test.ts
+        env: { PROOF_STAGE: "${{ matrix.stage }}", PROOF_SCOPE: global }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proof-${{ matrix.stage }}
+          path: .artifacts/control-ui-e2e/
+          include-hidden-files: true
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: gateway
+            run: node scripts/run-vitest.mjs run --config test/vitest/vitest.gateway.config.ts src/gateway/server-methods/approval.test.ts src/gateway/operator-approval-session-events.test.ts
+          - name: ui-unit
+            run: pnpm --dir ui exec vitest run --config vitest.config.ts src/pages/approval/approval-page.test.ts src/pages/chat/session-approval-projection.test.ts src/components/exec-approval-card.test.ts
+          - name: ui-e2e
+            run: pnpm test:ui:e2e ui/src/e2e/approval-flow.e2e.test.ts ui/src/e2e/approval-page.e2e.test.ts
+          - name: tsgo-ui
+            run: pnpm tsgo:ui
+          - name: lint-i18n
+            run: node_modules/.bin/oxlint src/gateway/server-methods/approval.test.ts src/gateway/server-methods/approval.ts ui/src/app/approval-presentation.ts ui/src/components/exec-approval-card-solid.tsx ui/src/components/exec-approval-card.test.ts ui/src/i18n/locales/en-approvals.ts ui/src/pages/approval/approval-page.test.ts ui/src/pages/approval/approval-page.tsx ui/src/pages/approval/approval-presentation.tsx ui/src/pages/chat/chat-view.tsx  && pnpm ui:i18n:verify
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/setup-node-env
+        with: { install-bun: "false" }
+      - uses: ./.github/actions/setup-playwright-chromium
+        if: matrix.name == 'ui-e2e'
+        with: { cache-mode: "off" }
+      - run: ${{ matrix.run }}
+        env: { NODE_OPTIONS: --max-old-space-size=8192 }
